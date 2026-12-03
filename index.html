@@ -126,6 +126,10 @@ details summary{cursor:pointer;color:var(--pri);font-weight:700;padding:6px 0}
 .mic svg{width:20px;height:20px}.micico{display:inline-flex}.micico svg{width:18px;height:18px}
 .vbar{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--mute)}
 .vbar select{width:auto;padding:6px 8px;font-size:14px}
+.pwwrap{position:relative;display:block}
+.pwwrap>input{padding-right:84px}
+.pwbtn{position:absolute;right:5px;top:5px;height:36px;min-height:0;padding:0 12px;font-size:14px;border-radius:8px;background:transparent;color:var(--pri);border:0}
+.pwbtn:hover{background:var(--soft)}
 </style>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
 </head>
@@ -496,7 +500,7 @@ const apOf=pid=>day.appts.find(a=>a.patient_id===pid&&a.status!=='cancelled');
 const nul=o=>Object.fromEntries(Object.entries(o).map(([k,v])=>[k,typeof v==='string'?(v.trim()||null):v]));
 
 function askPin(why){return new Promise(res=>{
-  $('pinWhy').textContent=why;$('pinIn').value='';$('pinModal').classList.add('on');setTimeout(()=>$('pinIn').focus(),50);
+  $('pinWhy').textContent=why;$('pinIn').value='';hidePw($('pinIn'));$('pinModal').classList.add('on');setTimeout(()=>$('pinIn').focus(),50);
   $('pinForm').onsubmit=e=>{e.preventDefault();$('pinModal').classList.remove('on');res($('pinIn').value)};
   $('pinCancel').onclick=()=>{$('pinModal').classList.remove('on');res(null)};
 })}
@@ -732,7 +736,7 @@ function renderNursing(){
   $('t-nursing').innerHTML=`<div class="grid2"><div class="card">${stationLists('nursing')}</div>
    <div class="card"><h3 style="margin-top:0">Vitals</h3>${list.map(a=>{const v=day.vitals.find(x=>x.patient_id===a.patient_id);
     return `<div class="qrow ${a.status}" style="grid-template-columns:60px 1fr auto"><div class="tk">${esc(tk(a))}</div><div><b>${esc(a.patients?.name)}</b> <span class="pill">${esc(STATUS_TXT[a.status])}</span>${v?`<div class="hint">${esc(vitalsText(v))}</div>`:''}</div>
-     <div class="acts"><button class="sm ${v?'ghost':''}" data-vit="${a.id}">${v?'Again':'Record'}</button></div></div>`}).join('')||'<p class="hint">No patients today.</p>'}</div></div>`;
+     <div class="acts"><button class="sm ghost" data-hist="${a.patient_id}">History</button><button class="sm ${v?'ghost':''}" data-vit="${a.id}">${v?'Vitals again':'Vitals'}</button></div></div>`}).join('')||'<p class="hint">No patients today.</p>'}</div></div>`;
 }
 function renderDesk(st){$('t-'+st).innerHTML=`<div class="card" style="max-width:820px">${stationLists(st)}</div>`}
 function renderDietitian(){
@@ -741,7 +745,7 @@ function renderDietitian(){
   $('t-dietitian').innerHTML=`<div class="grid2"><div class="card">${stationLists('dietitian')}</div>
    <div class="card"><h3 style="margin-top:0">New patients today</h3>${nw.map(a=>`<div class="qrow ${a.status}" style="grid-template-columns:60px 1fr auto"><div class="tk">${esc(tk(a))}</div>
     <div><b>${esc(a.patients?.name)}</b> <span class="pill">${esc(STATUS_TXT[a.status])}</span>${counselled(a.patient_id)?' <span class="pill okp">Counselled ✓</span>':''}</div>
-    <div class="acts">${counselled(a.patient_id)?'':`<button class="sm" data-diet="${a.id}">Record counselling…</button>`}</div></div>`).join('')||'<p class="hint">No new patients waiting.</p>'}</div></div>`;
+    <div class="acts"><button class="sm ghost" data-hist="${a.patient_id}">History</button>${counselled(a.patient_id)?'':`<button class="sm" data-diet="${a.id}">Record counselling…</button>`}</div></div>`).join('')||'<p class="hint">No new patients waiting.</p>'}</div></div>`;
 }
 async function stationAct(e){
   const b=e.target.closest('[data-o]');
@@ -749,6 +753,7 @@ async function stationAct(e){
     if(b.dataset.ask){resp=prompt(b.dataset.ask);if(resp==null)return;if(!resp.trim())return alert('Please add a short note.')}
     b.disabled=true;const {error}=await sb.from('orders').update({status:st,response:resp}).eq('id',b.dataset.o);if(error)alert(error.message);loadDay();return}
   const v=e.target.closest('[data-vit]');if(v)openVitals(day.appts.find(a=>a.id===v.dataset.vit));
+  const hs=e.target.closest('[data-hist]');if(hs){adTab='patients';renderAdTab();openPatient(hs.dataset.hist);return}
   const dt=e.target.closest('[data-diet]');
   if(dt){const a=day.appts.find(x=>x.id===dt.dataset.diet),note=prompt('Counselling given (diet plan, advice):');if(!note||!note.trim())return;
     const {error}=await sb.from('orders').insert({patient_id:a.patient_id,appointment_id:a.id,kind:'diet',details:note.trim(),status:'done'});
@@ -772,10 +777,10 @@ $('pRes').onclick=e=>{const b=e.target.closest('[data-p]');if(b)openPatient(b.da
 const EDIT=[...FIELDS.slice(1),['clinic_notes','Private clinic notes (not shown to patient)']];
 async function openPatient(id){
   $('pRes').innerHTML='';$('pQ').value='';
-  const canEdit=can('admin','doctor','reception'),canNote=can('admin','doctor');
+  const canEdit=can('admin','doctor','reception','nurse','dietitian'),canDesk=can('admin','doctor','reception'),canNote=can('admin','doctor');
   const [{data:p},{data:v},{data:au},{data:os},{data:vt}]=await Promise.all([sb.from('patients').select('*').eq('id',id).single(),
     sb.from('visits').select('*').eq('patient_id',id).order('visit_date',{ascending:false}),
-    canEdit?sb.from('record_audit').select('action,fields,by_email,at').eq('patient_id',id).order('at',{ascending:false}).limit(10):{data:[]},
+    canDesk?sb.from('record_audit').select('action,fields,by_email,at').eq('patient_id',id).order('at',{ascending:false}).limit(10):{data:[]},
     sb.from('orders').select('*').eq('patient_id',id).neq('status','cancelled').order('created_at',{ascending:false}).limit(15),
     sb.from('vitals').select('*').eq('patient_id',id).order('recorded_at',{ascending:false}).limit(8)]);
   if(!p)return;
@@ -784,7 +789,7 @@ async function openPatient(id){
     return `<div><label>${l}</label>${long?`<textarea data-f="${k}">${val}</textarea>`:`<input data-f="${k}" type="${type}" value="${val}">`}</div>`};
   $('pEdit').innerHTML=`<div class="card"><h3 style="margin-top:0">${esc(p.name)} <span class="pill">${esc(p.patient_no)}</span></h3>
    ${canEdit?`<form id="peForm"><div class="grid2">${EDIT.map(([k,l])=>inp(k,l)).join('')}</div>
-   <div class="msg" id="peMsg"></div><div class="row" style="margin-top:10px"><button type="submit">Save changes (patient's PIN)</button><button type="button" class="ghost" id="peBook">Add to today's queue</button><button type="button" class="ghost" id="pePin">Set new PIN</button></div></form>`
+   <div class="msg" id="peMsg"></div><div class="row" style="margin-top:10px"><button type="submit">Save changes (patient's PIN)</button>${canDesk?`<button type="button" class="ghost" id="peBook">Add to today's queue</button><button type="button" class="ghost" id="pePin">Set new PIN</button>`:''}</div></form>`
    :`<dl>${EDIT.map(([k,l])=>p[k]!=null&&p[k]!==''?`<dt>${l}</dt><dd>${esc(p[k])}</dd>`:'').join('')}</dl>`}</div>
    ${canNote?`<div class="card"><h3 style="margin-top:0">Add visit note</h3><form id="vForm"><div class="grid2">
     <div><label>Visit date</label><input type="date" name="visit_date" value="${today()}"></div>
@@ -797,7 +802,7 @@ async function openPatient(id){
    <div class="card"><h3 style="margin-top:0">Visit history</h3>${visitTable(v||[])}</div>
    <div class="grid2"><div class="card"><h3 style="margin-top:0">Prescriptions & orders</h3>${(os||[]).map(o=>`<div class="hint">${esc(o.order_date)}</div>${orderLine(o)}`).join('')||'<p class="hint">None.</p>'}</div>
    <div class="card"><h3 style="margin-top:0">Vitals</h3>${(vt||[]).map(x=>`<div class="ord"><span class="hint">${esc(ymd(new Date(x.recorded_at)))}</span> ${esc(vitalsText(x))}</div>`).join('')||'<p class="hint">None.</p>'}</div></div>
-   ${canEdit?`<div class="card"><h3 style="margin-top:0">Change log</h3>${(au||[]).map(a=>`<div class="hint">${esc(new Date(a.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))} · ${esc(a.action)} ${a.fields?'('+esc(a.fields.join(', '))+')':''} · ${who(a.by_email)}</div>`).join('')||'<p class="hint">No changes yet.</p>'}</div>`:''}`;
+   ${canDesk?`<div class="card"><h3 style="margin-top:0">Change log</h3>${(au||[]).map(a=>`<div class="hint">${esc(new Date(a.at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}))} · ${esc(a.action)} ${a.fields?'('+esc(a.fields.join(', '))+')':''} · ${who(a.by_email)}</div>`).join('')||'<p class="hint">No changes yet.</p>'}</div>`:''}`;
   if(canEdit){
     $('peForm').onsubmit=async e=>{e.preventDefault();const m=$('peMsg'),d={};
       $('peForm').querySelectorAll('[data-f]').forEach(el=>{const k=el.dataset.f;if((p[k]??'')+''!==el.value)d[k]=el.value});
@@ -805,9 +810,9 @@ async function openPatient(id){
       const pin=await askPin(`Change: ${Object.keys(d).map(k=>EDIT.find(f=>f[0]===k)[1]).join(', ')}`);if(pin==null)return;
       const {data:r,error}=await sb.rpc('admin_update_patient',{p_patient:id,p_pin:pin,p_data:d});
       if(error||r.error){m.className='msg err';m.textContent=error?error.message:r.error;return}openPatient(id)};
-    $('pePin').onclick=async()=>{const pin=await askPin('Patient chooses a new PIN (4–6 digits)');if(pin==null)return;
+    if(canDesk)$('pePin').onclick=async()=>{const pin=await askPin('Patient chooses a new PIN (4–6 digits)');if(pin==null)return;
       const {data:r}=await sb.rpc('admin_set_pin',{p_patient:id,p_pin:pin});const m=$('peMsg');m.className=r?.error?'msg err':'msg ok';m.textContent=r?.error||'New PIN set.'};
-    $('peBook').onclick=async()=>{const {error}=await addToQueue(id,today(),'review');const m=$('peMsg');m.className=error?'msg err':'msg ok';m.textContent=$('wkMsg').textContent};
+    if(canDesk)$('peBook').onclick=async()=>{const {error}=await addToQueue(id,today(),'review');const m=$('peMsg');m.className=error?'msg err':'msg ok';m.textContent=$('wkMsg').textContent};
   }
   if(canNote)$('vForm').onsubmit=async e=>{e.preventDefault();const m=$('vMsg'),d=nul(Object.fromEntries(new FormData(e.target)));
     const {error}=await sb.from('visits').insert({...d,patient_id:id});
@@ -871,6 +876,23 @@ function subStaff(){if(stCh)return;
    .on('postgres_changes',{event:'*',schema:'public',table:'orders'},p=>{alertFor(p);reloadSoon()})
    .subscribe()}
 
+
+
+/* ---------- show / hide password ---------- */
+function addPwToggle(el){
+  if(el.dataset.pw)return;el.dataset.pw=1;el.setAttribute('data-novoice','');
+  const w=document.createElement('span');w.className='pwwrap';el.parentNode.insertBefore(w,el);w.appendChild(el);
+  const b=document.createElement('button');b.type='button';b.className='pwbtn';b.textContent='Show';
+  b.setAttribute('aria-label','Show password');
+  b.onclick=()=>{const show=el.type==='password';el.type=show?'text':'password';b.textContent=show?'Hide':'Show';
+    b.setAttribute('aria-label',show?'Hide password':'Show password');el.focus()};
+  w.appendChild(b);
+}
+function hidePw(el){if(el&&el.type==='text'&&el.dataset.pw){el.type='password';const b=el.parentNode.querySelector('.pwbtn');if(b)b.textContent='Show'}}
+function scanPw(root){if(!root.querySelectorAll)return;if(root.matches?.('input[type=password]'))addPwToggle(root);root.querySelectorAll('input[type=password]').forEach(addPwToggle)}
+scanPw(document.body);
+new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(scanPw))).observe(document.body,{childList:true,subtree:true});
+document.addEventListener('submit',e=>e.target.querySelectorAll?.('[data-pw]').forEach(hidePw),true);
 
 /* ---------- voice to text ---------- */
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
